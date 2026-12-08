@@ -6,6 +6,7 @@ use App\Filament\Widgets\LatestDdosWidget;
 use App\Filament\Widgets\MonthlyContributionChartWidget;
 use App\Filament\Widgets\WelcomeWidget;
 use App\Models\User;
+use Database\Seeders\RoleSeeder;
 use Filament\Facades\Filament;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Spatie\Permission\Models\Permission;
@@ -56,4 +57,22 @@ test('ddo role without page or widget permissions cannot access system settings 
     expect(DdoStatsOverviewWidget::canView())->toBeFalse();
     expect(MonthlyContributionChartWidget::canView())->toBeFalse();
     expect(LatestDdosWidget::canView())->toBeFalse();
+});
+
+test('role seeder creates HR and DDO roles with assigned permissions idempotently', function () {
+    $this->seed(RoleSeeder::class);
+    $this->seed(RoleSeeder::class);
+
+    $hr = Role::where('name', 'HR')->where('guard_name', 'web')->first();
+    $ddo = Role::where('name', 'DDO')->where('guard_name', 'web')->first();
+
+    expect($hr)->not->toBeNull()
+        ->and($ddo)->not->toBeNull()
+        ->and($hr->permissions()->count())->toBe(26)
+        ->and($ddo->permissions()->count())->toBe(18)
+        ->and($hr->hasPermissionTo('Create:Ddo'))->toBeTrue()
+        ->and($hr->hasPermissionTo('Create:User'))->toBeTrue()
+        ->and($ddo->hasPermissionTo('Create:EmployeeContribution'))->toBeTrue()
+        ->and($ddo->hasPermissionTo('View:DdoStatsOverviewWidget'))->toBeTrue()
+        ->and($ddo->hasPermissionTo('Create:Ddo'))->toBeFalse();
 });

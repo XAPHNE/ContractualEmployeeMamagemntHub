@@ -2,15 +2,18 @@
 
 namespace App\Filament\Resources\Employees;
 
+use App\Filament\Exports\EmployeeExporter;
 use App\Filament\Resources\Employees\Pages\ManageEmployees;
+use App\Models\ContributionMatrix;
 use App\Models\Employee;
-use App\Models\EmployeeContribution;
+use App\Services\ContributionRecorderService;
 use BackedEnum;
 use Filament\Actions\BulkAction;
 use Filament\Actions\BulkActionGroup;
 use Filament\Actions\DeleteAction;
 use Filament\Actions\DeleteBulkAction;
 use Filament\Actions\EditAction;
+use Filament\Actions\ExportBulkAction;
 use Filament\Actions\ForceDeleteAction;
 use Filament\Actions\ForceDeleteBulkAction;
 use Filament\Actions\RestoreAction;
@@ -18,6 +21,7 @@ use Filament\Actions\RestoreBulkAction;
 use Filament\Forms\Components\DatePicker;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TextInput;
+use Filament\Infolists\Components\TextEntry;
 use Filament\Notifications\Notification;
 use Filament\Resources\Resource;
 use Filament\Schemas\Components\Grid;
@@ -26,12 +30,12 @@ use Filament\Schemas\Components\Utilities\Set;
 use Filament\Schemas\Schema;
 use Filament\Support\Icons\Heroicon;
 use Filament\Tables\Columns\TextColumn;
+use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Filters\TrashedFilter;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\SoftDeletingScope;
-use Illuminate\Support\Facades\DB;
 
 class EmployeeResource extends Resource
 {
@@ -43,7 +47,7 @@ class EmployeeResource extends Resource
 
     protected static ?string $recordTitleAttribute = 'Employee';
 
-    protected static ?int $navigationSort = 3;
+    protected static ?int $navigationSort = 4;
 
     public static function getNavigationBadge(): ?string
     {
@@ -88,18 +92,29 @@ class EmployeeResource extends Resource
                     ->live(onBlur: true)
                     ->afterStateUpdated($updateFullName),
                 Select::make('type')
-                    ->options([
-                        'Fixed Pay' => 'Fixed Pay',
-                    ])
+                    ->options(ContributionMatrix::EMPLOYEE_TYPES)
+                    ->live()
+                    ->afterStateUpdated(function (Get $get, Set $set, ?string $state): void {
+                        if ($state === 'Fixed Pay' && blank($get('employee_code'))) {
+                            $set('employee_code', 'Fixed_Pay');
+                        } elseif ($state === 'Permanent' && in_array($get('employee_code'), [null, '', 'Fixed_Pay'], true)) {
+                            $set('employee_code', 'Permanent');
+                        }
+
+                        $matrix = ContributionMatrix::resolveFor($state, $get('grade'));
+                        $set('contribution_matrix_id', $matrix?->id);
+                    })
                     ->required(),
                 TextInput::make('mobile')
                     ->mask('9999999999')
                     ->length(10)
                     ->rules(['digits:10'])
                     ->required(),
-                Select::make('employee_code')
-                    ->options([
-                        'Fixed_Pay' => 'Fixed_Pay',
+                TextInput::make('employee_code')
+                    ->label('Employee Code')
+                    ->datalist([
+                        'Fixed_Pay',
+                        'Permanent',
                     ])
                     ->required(),
                 TextInput::make('pan')
@@ -116,45 +131,56 @@ class EmployeeResource extends Resource
                 DatePicker::make('dob')
                     ->label('Date of Birth')
                     ->required(),
-                Select::make('designation')
-                    ->options([
-                        'Asst.' => 'Assistant',
-                        'Asst.Teacher' => 'Assistant Teacher',
-                        'Aya' => 'Aya',
-                        'Chowkidar' => 'Chowkidar',
-                        'Cleaner' => 'Cleaner',
-                        'CLEANER(Engaged as Pump Operator)' => 'CLEANER (Engaged as Pump Operator)',
-                        'Computer Typist' => 'Computer Typist',
-                        'Cook' => 'Cook',
-                        'Driver' => 'Driver',
-                        'Ex. Serviceman' => 'Ex. Serviceman',
-                        'Fix Pay Security' => 'Fix Pay Security',
-                        'Gardener' => 'Gardener',
-                        'Helper' => 'Helper',
-                        'Helper to Mali' => 'Helper to Mali',
-                        'LDA Cum Typist' => 'LDA Cum Typist',
-                        'Mali' => 'Mali',
-                        'OCFA' => 'Office Cum Field Assistant',
-                        'Office Cleaner' => 'Office Cleaner',
-                        'Office Peon' => 'Office Peon',
-                        'Peon' => 'Peon',
-                        'PTSC' => 'PTSC',
-                        'Sahayak' => 'Sahayak',
-                        'Sanitary Cleaner' => 'Sanitary Cleaner',
-                        'Secuirty Guard' => 'Secuirty Guard',
-                        'Teacher' => 'Teacher',
-                        'Ward Attendant (Male)' => 'Ward Attendant (Male)',
+                TextInput::make('designation')
+                    ->datalist([
+                        'Asst.',
+                        'Asst.Teacher',
+                        'Aya',
+                        'Chowkidar',
+                        'Cleaner',
+                        'CLEANER(Engaged as Pump Operator)',
+                        'Computer Typist',
+                        'Cook',
+                        'Driver',
+                        'Ex. Serviceman',
+                        'Fix Pay Security',
+                        'Gardener',
+                        'Helper',
+                        'Helper to Mali',
+                        'LDA Cum Typist',
+                        'Mali',
+                        'OCFA',
+                        'Office Cleaner',
+                        'Office Peon',
+                        'Peon',
+                        'PTSC',
+                        'Sahayak',
+                        'Sanitary Cleaner',
+                        'Secuirty Guard',
+                        'Teacher',
+                        'Ward Attendant (Male)',
                     ])
                     ->required(),
                 Select::make('grade')
-                    ->options([
-                        'IV' => 'IV',
-                    ])
+                    ->options(ContributionMatrix::GRADES)
+                    ->live()
+                    ->afterStateUpdated(function (Get $get, Set $set, ?string $state): void {
+                        $matrix = ContributionMatrix::resolveFor($get('type'), $state);
+                        $set('contribution_matrix_id', $matrix?->id);
+                    })
                     ->required(),
                 TextInput::make('pay_band')
                     ->nullable(),
                 TextInput::make('grade_pay')
                     ->nullable(),
+                Select::make('contribution_matrix_id')
+                    ->label('Mapped Contribution Matrix')
+                    ->relationship('contributionMatrix', 'id')
+                    ->getOptionLabelFromRecordUsing(fn (ContributionMatrix $record): string => $record->displayLabel())
+                    ->disabled()
+                    ->dehydrated()
+                    ->placeholder('No active matrix rule matches this Type & Grade')
+                    ->helperText('Automatically resolved from Employee Type and Grade via the Contribution Matrix.'),
                 DatePicker::make('date_of_joining')
                     ->label('Date of Joining')
                     ->required(),
@@ -187,9 +213,11 @@ class EmployeeResource extends Resource
                     ->nullable(),
                 Select::make('active')
                     ->options([
-                        'true' => 'Active',
-                        'false' => 'Inactive',
+                        1 => 'Active',
+                        0 => 'Inactive',
                     ])
+                    ->default(1)
+                    ->formatStateUsing(fn ($state): int => filter_var($state, FILTER_VALIDATE_BOOLEAN) ? 1 : 0)
                     ->required(),
                 TextInput::make('ac_number')
                     ->label('Account Number')
@@ -281,6 +309,13 @@ class EmployeeResource extends Resource
                     ->searchable(),
                 TextColumn::make('grade')
                     ->searchable(),
+                TextColumn::make('contributionMatrix.contribution_amount')
+                    ->label('Monthly Rate')
+                    ->money('INR')
+                    ->badge()
+                    ->color(fn ($state): string => $state !== null ? 'success' : 'danger')
+                    ->placeholder('Unmapped')
+                    ->sortable(),
                 TextColumn::make('pay_band')
                     ->placeholder('N/A')
                     ->searchable()
@@ -323,8 +358,10 @@ class EmployeeResource extends Resource
                     ->sortable()
                     ->toggleable(),
                 TextColumn::make('active')
-                    ->formatStateUsing(fn($state) => $state == 'true' ? 'Active' : 'Inactive')
-                    ->searchable(),
+                    ->formatStateUsing(fn ($state): string => filter_var($state, FILTER_VALIDATE_BOOLEAN) ? 'Active' : 'Inactive')
+                    ->badge()
+                    ->color(fn ($state): string => filter_var($state, FILTER_VALIDATE_BOOLEAN) ? 'success' : 'danger')
+                    ->sortable(),
                 TextColumn::make('ac_number')
                     ->searchable(),
                 TextColumn::make('ac_type')
@@ -364,6 +401,12 @@ class EmployeeResource extends Resource
                     ->toggleable(isToggledHiddenByDefault: true),
             ])
             ->filters([
+                SelectFilter::make('type')
+                    ->label('Employee Type')
+                    ->options(ContributionMatrix::EMPLOYEE_TYPES),
+                SelectFilter::make('grade')
+                    ->label('Grade')
+                    ->options(ContributionMatrix::GRADES),
                 TrashedFilter::make(),
             ])
             ->recordActions([
@@ -379,119 +422,61 @@ class EmployeeResource extends Resource
                         ->icon(Heroicon::OutlinedBanknotes)
                         ->color('success')
                         ->modalHeading('Deposit Monthly Contribution for Selected Employees')
-                        ->modalDescription('Record uniform health insurance contribution for the selected employees deposited to GoA Treasury.')
-                        ->form([
+                        ->modalDescription('Contribution amounts are automatically assigned from the active Contribution Matrix based on each employee\'s Type and Grade.')
+                        ->schema(fn (BulkAction $action): array => [
                             Grid::make(2)->schema([
                                 Select::make('fin_year')
                                     ->label('Financial Year')
-                                    ->options(function () {
-                                        $currentYear = now()->month >= 4 ? now()->year : now()->year - 1;
-
-                                        return collect(range(-1, 2))->mapWithKeys(function ($offset) use ($currentYear) {
-                                            $start = $currentYear + $offset;
-                                            $fy = $start.'-'.substr((string) ($start + 1), -2);
-
-                                            return [$fy => $fy];
-                                        })->all();
-                                    })
-                                    ->default(function () {
-                                        $currentYear = now()->month >= 4 ? now()->year : now()->year - 1;
-
-                                        return $currentYear.'-'.substr((string) ($currentYear + 1), -2);
-                                    })
+                                    ->options(ContributionRecorderService::financialYearOptions())
+                                    ->default(ContributionRecorderService::defaultFinancialYear())
                                     ->required(),
                                 Select::make('month')
                                     ->label('Contribution Month')
-                                    ->options([
-                                        1 => 'January (Month 1)',
-                                        2 => 'February (Month 2)',
-                                        3 => 'March (Month 3)',
-                                        4 => 'April (Month 4)',
-                                        5 => 'May (Month 5)',
-                                        6 => 'June (Month 6)',
-                                        7 => 'July (Month 7)',
-                                        8 => 'August (Month 8)',
-                                        9 => 'September (Month 9)',
-                                        10 => 'October (Month 10)',
-                                        11 => 'November (Month 11)',
-                                        12 => 'December (Month 12)',
-                                    ])
+                                    ->options(ContributionRecorderService::monthOptions())
                                     ->default(now()->month)
-                                    ->required(),
-                                TextInput::make('contribution_amount')
-                                    ->label('Contribution Amount (Per Employee)')
-                                    ->prefix('₹')
-                                    ->numeric()
-                                    ->default(225.0)
-                                    ->minValue(1)
                                     ->required(),
                                 DatePicker::make('contribution_date')
                                     ->label('Treasury Deposit Date')
                                     ->default(today())
                                     ->maxDate(today())
-                                    ->required(),
+                                    ->required()
+                                    ->columnSpanFull(),
                             ]),
+                            TextEntry::make('rate_summary')
+                                ->label('Mapped Contribution Breakdown')
+                                ->state(fn (): mixed => ContributionRecorderService::formatRateSummaryHtml($action->getSelectedRecords()))
+                                ->html(),
                         ])
                         ->action(function (Collection $records, array $data): void {
-                            $finYear = $data['fin_year'];
+                            $result = ContributionRecorderService::recordBulk(
+                                $records,
+                                $data['fin_year'],
+                                (int) $data['month'],
+                                $data['contribution_date']
+                            );
+
                             $month = (int) $data['month'];
-                            $amount = (float) $data['contribution_amount'];
-                            $date = $data['contribution_date'];
+                            $finYear = $data['fin_year'];
 
-                            $successCount = 0;
-                            $skippedCount = 0;
-                            $reasons = [];
-
-                            DB::transaction(function () use ($records, $finYear, $month, $amount, $date, &$successCount, &$skippedCount, &$reasons) {
-                                foreach ($records as $employee) {
-                                    // Rule 1: Must be active
-                                    if (! $employee->isActive()) {
-                                        $skippedCount++;
-                                        $reasons[] = "{$employee->full_Name} is marked inactive.";
-
-                                        continue;
-                                    }
-
-                                    // Rule 2: Chronological check within the same financial year
-                                    $latestMonth = $employee->contributions()
-                                        ->where('fin_year', $finYear)
-                                        ->max('month');
-
-                                    if ($latestMonth !== null && $month <= $latestMonth) {
-                                        $skippedCount++;
-                                        $reasons[] = "{$employee->full_Name} already has contribution up to Month {$latestMonth} in {$finYear}.";
-
-                                        continue;
-                                    }
-
-                                    EmployeeContribution::create([
-                                        'employee_id' => $employee->id,
-                                        'fin_year' => $finYear,
-                                        'month' => $month,
-                                        'contribution_amount' => $amount,
-                                        'contribution_date' => $date,
-                                    ]);
-
-                                    $successCount++;
-                                }
-                            });
-
-                            if ($successCount > 0) {
+                            if ($result['created'] > 0) {
+                                $totalFormatted = number_format($result['total_amount'], 2);
                                 Notification::make()
                                     ->title('Contributions Recorded')
-                                    ->body("Successfully created {$successCount} contribution records for Month {$month} ({$finYear}).".($skippedCount > 0 ? " ({$skippedCount} skipped due to business rules)" : ''))
+                                    ->body("Created {$result['created']} contribution record(s) totaling ₹{$totalFormatted} for Month {$month} ({$finYear}).".($result['skipped'] > 0 ? " ({$result['skipped']} skipped)" : ''))
                                     ->success()
                                     ->send();
                             }
 
-                            if ($skippedCount > 0 && $successCount === 0) {
+                            if ($result['skipped'] > 0) {
                                 Notification::make()
-                                    ->title('No Contributions Created')
-                                    ->body("All {$skippedCount} selected employee(s) were skipped:\n".implode("\n", array_slice($reasons, 0, 5)))
+                                    ->title($result['created'] > 0 ? 'Some Employees Skipped' : 'No Contributions Created')
+                                    ->body(implode("\n", array_slice($result['reasons'], 0, 5)))
                                     ->warning()
                                     ->send();
                             }
                         }),
+                    ExportBulkAction::make()
+                        ->exporter(EmployeeExporter::class),
                     DeleteBulkAction::make(),
                     ForceDeleteBulkAction::make(),
                     RestoreBulkAction::make(),

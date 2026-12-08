@@ -28,6 +28,7 @@ return new class extends Migration
             $table->string('grade');
             $table->string('pay_band')->nullable();
             $table->string('grade_pay')->nullable();
+            $table->foreignId('contribution_matrix_id')->nullable()->constrained('contribution_matrices')->onUpdate('cascade')->onDelete('restrict');
             $table->date('date_of_joining');
             $table->date('dor');
             $table->string('gpf_nps')->nullable();

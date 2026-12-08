@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Filament\Resources\EmployeeContributions\Pages\ManageEmployeeContributions;
+use App\Models\ContributionMatrix;
 use App\Models\Ddo;
 use App\Models\Employee;
 use App\Models\EmployeeContribution;
@@ -62,6 +63,12 @@ class BulkContributionTest extends TestCase
         $amount = 225.0;
         $date = '2025-07-01';
 
+        $matrix = ContributionMatrix::factory()->create([
+            'employee_type' => 'Fixed Pay',
+            'grade' => null,
+            'contribution_amount' => 225.00,
+        ]);
+
         // Simulate bulk contribution entry logic
         $targetEmployees = Employee::whereIn('id', [
             $activeEmployee1->id,
@@ -77,6 +84,7 @@ class BulkContributionTest extends TestCase
 
             EmployeeContribution::create([
                 'employee_id' => $emp->id,
+                'contribution_matrix_id' => $matrix->id,
                 'fin_year' => $finYear,
                 'month' => $month,
                 'contribution_amount' => $amount,

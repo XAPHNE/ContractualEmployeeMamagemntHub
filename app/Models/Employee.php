@@ -29,6 +29,7 @@ class Employee extends Model
         'grade',
         'pay_band',
         'grade_pay',
+        'contribution_matrix_id',
         'date_of_joining',
         'dor',
         'gpf_nps',
@@ -69,15 +70,40 @@ class Employee extends Model
     public function scopeActive($query)
     {
         return $query->where(function ($q) {
-            $q->whereRaw('LOWER(active) = ?', ['true'])
-                ->orWhere('active', '1')
-                ->orWhereRaw('LOWER(active) = ?', ['yes']);
+            $q->where('active', true)
+                ->orWhere('active', 1);
         });
     }
 
     public function ddo()
     {
         return $this->belongsTo(Ddo::class, 'ddo_id');
+    }
+
+    public function contributionMatrix()
+    {
+        return $this->belongsTo(ContributionMatrix::class, 'contribution_matrix_id');
+    }
+
+    public function resolveContributionMatrix(): ?ContributionMatrix
+    {
+        if (
+            $this->relationLoaded('contributionMatrix')
+            && $this->contributionMatrix
+            && $this->contributionMatrix->is_active
+            && ! $this->isDirty(['type', 'grade'])
+        ) {
+            return $this->contributionMatrix;
+        }
+
+        return ContributionMatrix::resolveForEmployee($this);
+    }
+
+    public function getMappedContributionAmount(): ?float
+    {
+        $matrix = $this->resolveContributionMatrix();
+
+        return $matrix ? (float) $matrix->contribution_amount : null;
     }
 
     public function contributions()

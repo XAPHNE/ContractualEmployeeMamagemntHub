@@ -2,15 +2,16 @@
 
 namespace App\Filament\Resources\ActivityLogs;
 
+use App\Filament\Exports\ActivityLogExporter;
 use App\Filament\Resources\ActivityLogs\Pages\ManageActivityLogs;
 use App\Models\ActivityLog;
 use BackedEnum;
 use Filament\Actions\BulkActionGroup;
 use Filament\Actions\DeleteAction;
 use Filament\Actions\DeleteBulkAction;
+use Filament\Actions\ExportBulkAction;
 use Filament\Actions\ViewAction;
 use Filament\Forms\Components\KeyValue;
-use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\TextInput;
 use Filament\Resources\Resource;
 use Filament\Schemas\Schema;
@@ -25,9 +26,9 @@ class ActivityLogResource extends Resource
 
     protected static ?string $navigationLabel = 'Activity Logs';
 
-    protected static UnitEnum | string | null $navigationGroup = 'Audit Hub';
+    protected static UnitEnum|string|null $navigationGroup = 'Audit Hub';
 
-    protected static string | BackedEnum | null $navigationIcon = Heroicon::OutlinedQueueList;
+    protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedQueueList;
 
     protected static ?int $navigationSort = 2;
 
@@ -80,8 +81,8 @@ class ActivityLogResource extends Resource
             ])
             ->toolbarActions([
                 BulkActionGroup::make([
-                    \Filament\Actions\ExportBulkAction::make()
-                        ->exporter(\App\Filament\Exports\ActivityLogExporter::class),
+                    ExportBulkAction::make()
+                        ->exporter(ActivityLogExporter::class),
                     DeleteBulkAction::make(),
                 ]),
             ]);

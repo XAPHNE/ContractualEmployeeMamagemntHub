@@ -12,6 +12,7 @@ class EmployeeContribution extends Model
 
     protected $fillable = [
         'employee_id',
+        'contribution_matrix_id',
         'month',
         'fin_year',
         'contribution_amount',
@@ -27,8 +28,22 @@ class EmployeeContribution extends Model
         ];
     }
 
+    protected static function booted(): void
+    {
+        static::creating(function (EmployeeContribution $contribution) {
+            if (empty($contribution->contribution_matrix_id) && $contribution->employee) {
+                $contribution->contribution_matrix_id = $contribution->employee->resolveContributionMatrix()?->id;
+            }
+        });
+    }
+
     public function employee(): BelongsTo
     {
         return $this->belongsTo(Employee::class);
+    }
+
+    public function contributionMatrix(): BelongsTo
+    {
+        return $this->belongsTo(ContributionMatrix::class, 'contribution_matrix_id');
     }
 }

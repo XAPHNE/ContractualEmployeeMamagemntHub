@@ -2,12 +2,14 @@
 
 namespace App\Filament\Resources\AuthenticationLogs;
 
+use App\Filament\Exports\AuthenticationLogExporter;
 use App\Filament\Resources\AuthenticationLogs\Pages\ManageAuthenticationLogs;
 use App\Models\AuthenticationLog;
 use BackedEnum;
 use Filament\Actions\BulkActionGroup;
 use Filament\Actions\DeleteAction;
 use Filament\Actions\DeleteBulkAction;
+use Filament\Actions\ExportBulkAction;
 use Filament\Actions\ViewAction;
 use Filament\Forms\Components\DateTimePicker;
 use Filament\Forms\Components\TextInput;
@@ -18,7 +20,6 @@ use Filament\Support\Icons\Heroicon;
 use Filament\Tables\Columns\IconColumn;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Filters\Filter;
-use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
 use UnitEnum;
@@ -29,9 +30,9 @@ class AuthenticationLogResource extends Resource
 
     protected static ?string $navigationLabel = 'Authentication Logs';
 
-    protected static UnitEnum | string | null $navigationGroup = 'Audit Hub';
+    protected static UnitEnum|string|null $navigationGroup = 'Audit Hub';
 
-    protected static string | BackedEnum | null $navigationIcon = Heroicon::OutlinedShieldExclamation;
+    protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedShieldExclamation;
 
     protected static ?int $navigationSort = 1;
 
@@ -108,8 +109,8 @@ class AuthenticationLogResource extends Resource
             ])
             ->toolbarActions([
                 BulkActionGroup::make([
-                    \Filament\Actions\ExportBulkAction::make()
-                        ->exporter(\App\Filament\Exports\AuthenticationLogExporter::class),
+                    ExportBulkAction::make()
+                        ->exporter(AuthenticationLogExporter::class),
                     DeleteBulkAction::make(),
                 ]),
             ]);

@@ -4,22 +4,21 @@ namespace App\Filament\Resources\EmployeeContributions\Pages;
 
 use App\Filament\Resources\EmployeeContributions\EmployeeContributionResource;
 use App\Models\Employee;
-use App\Models\EmployeeContribution;
 use App\Models\Setting;
+use App\Services\ContributionRecorderService;
 use Carbon\Carbon;
 use Filament\Actions\Action;
 use Filament\Actions\CreateAction;
 use Filament\Forms\Components\CheckboxList;
 use Filament\Forms\Components\DatePicker;
 use Filament\Forms\Components\Select;
-use Filament\Forms\Components\TextInput;
+use Filament\Infolists\Components\TextEntry;
 use Filament\Notifications\Notification;
 use Filament\Resources\Pages\ManageRecords;
 use Filament\Schemas\Components\Grid;
 use Filament\Schemas\Components\Utilities\Get;
 use Filament\Support\Icons\Heroicon;
 use Illuminate\Database\Eloquent\Collection;
-use Illuminate\Support\Facades\DB;
 
 class ManageEmployeeContributions extends ManageRecords
 {
@@ -33,45 +32,19 @@ class ManageEmployeeContributions extends ManageRecords
                 ->icon(Heroicon::OutlinedBanknotes)
                 ->color('primary')
                 ->modalHeading('Bulk Contribution Entry')
-                ->modalDescription('Record uniform monthly health insurance contribution deposited to GoA Treasury for multiple employees.')
-                ->form([
-                    Grid::make(2)->schema([
+                ->modalDescription('Record monthly health insurance contributions deposited to GoA Treasury. Amounts are automatically assigned per employee from the active Contribution Matrix.')
+                ->schema([
+                    Grid::make(3)->schema([
                         Select::make('fin_year')
                             ->label('Financial Year')
-                            ->options(function () {
-                                $currentYear = now()->month >= 4 ? now()->year : now()->year - 1;
-
-                                return collect(range(-1, 2))->mapWithKeys(function ($offset) use ($currentYear) {
-                                    $start = $currentYear + $offset;
-                                    $fy = $start.'-'.substr((string) ($start + 1), -2);
-
-                                    return [$fy => $fy];
-                                })->all();
-                            })
-                            ->default(function () {
-                                $currentYear = now()->month >= 4 ? now()->year : now()->year - 1;
-
-                                return $currentYear.'-'.substr((string) ($currentYear + 1), -2);
-                            })
+                            ->options(ContributionRecorderService::financialYearOptions())
+                            ->default(ContributionRecorderService::defaultFinancialYear())
                             ->live()
                             ->required(),
 
                         Select::make('month')
                             ->label('Contribution Month')
-                            ->options([
-                                1 => 'January (Month 1)',
-                                2 => 'February (Month 2)',
-                                3 => 'March (Month 3)',
-                                4 => 'April (Month 4)',
-                                5 => 'May (Month 5)',
-                                6 => 'June (Month 6)',
-                                7 => 'July (Month 7)',
-                                8 => 'August (Month 8)',
-                                9 => 'September (Month 9)',
-                                10 => 'October (Month 10)',
-                                11 => 'November (Month 11)',
-                                12 => 'December (Month 12)',
-                            ])
+                            ->options(ContributionRecorderService::monthOptions())
                             ->default(now()->month)
                             ->live()
                             ->rules([
@@ -100,14 +73,6 @@ class ManageEmployeeContributions extends ManageRecords
                             ])
                             ->required(),
 
-                        TextInput::make('contribution_amount')
-                            ->label('Contribution Amount (Per Employee)')
-                            ->prefix('₹')
-                            ->numeric()
-                            ->default(225.0)
-                            ->minValue(1)
-                            ->required(),
-
                         DatePicker::make('contribution_date')
                             ->label('Contribution Date')
                             ->default(today())
@@ -119,6 +84,7 @@ class ManageEmployeeContributions extends ManageRecords
                         ->label('Select Active Employees')
                         ->bulkToggleable()
                         ->searchable()
+                        ->live()
                         ->options(function (Get $get) {
                             $user = auth()->user();
                             $query = Employee::query()->active();
@@ -130,11 +96,14 @@ class ManageEmployeeContributions extends ManageRecords
                             $selectedFinYear = $get('fin_year');
                             $selectedMonth = (int) ($get('month') ?: now()->month);
 
-                            return $query->with(['contributions' => function ($q) use ($selectedFinYear) {
-                                if ($selectedFinYear) {
-                                    $q->where('fin_year', $selectedFinYear);
-                                }
-                            }])
+                            return $query->with([
+                                'contributionMatrix',
+                                'contributions' => function ($q) use ($selectedFinYear) {
+                                    if ($selectedFinYear) {
+                                        $q->where('fin_year', $selectedFinYear);
+                                    }
+                                },
+                            ])
                                 ->orderBy('full_Name')
                                 ->get()
                                 ->filter(function ($emp) use ($selectedMonth) {
@@ -143,24 +112,48 @@ class ManageEmployeeContributions extends ManageRecords
 
                                     return $maxMonth === null || $selectedMonth > $maxMonth;
                                 })
-                                ->mapWithKeys(function ($emp) {
-                                    return [$emp->id => "{$emp->full_Name} ({$emp->emp_id})"];
+                                ->mapWithKeys(function (Employee $emp) {
+                                    $rate = $emp->getMappedContributionAmount();
+                                    $gradeText = filled($emp->grade) ? " / Grade {$emp->grade}" : '';
+                                    $rateText = $rate !== null
+                                        ? '₹'.number_format($rate, 2)
+                                        : '⚠ Unmapped (No Matrix Rate)';
+
+                                    return [$emp->id => "{$emp->full_Name} ({$emp->emp_id}) — {$emp->type}{$gradeText} • {$rateText}"];
                                 })
                                 ->all();
+                        })
+                        ->disableOptionWhen(function (string $value): bool {
+                            $emp = Employee::with('contributionMatrix')->find($value);
+
+                            return $emp ? $emp->resolveContributionMatrix() === null : true;
                         })
                         ->helperText(function () {
                             $allowSkip = filter_var(Setting::get('allow_skipping_contribution_months', false), FILTER_VALIDATE_BOOLEAN);
 
-                            return $allowSkip
+                            $base = $allowSkip
                                 ? 'Only active employees who have not already contributed for this or later months in the selected financial year are displayed.'
                                 : 'Sequential contribution enforced: DDO must ensure all active employees have previous month contributions recorded before progressing to the next month.';
+
+                            return "{$base} Employees without an active Contribution Matrix mapping cannot be selected.";
                         })
                         ->required(),
+
+                    TextEntry::make('rate_summary')
+                        ->label('Contribution Breakdown Preview')
+                        ->state(function (Get $get): mixed {
+                            $ids = $get('employee_ids') ?? [];
+                            $employees = empty($ids)
+                                ? collect()
+                                : Employee::with('contributionMatrix')->whereIn('id', $ids)->get();
+
+                            return ContributionRecorderService::formatRateSummaryHtml($employees);
+                        })
+                        ->html(),
                 ])
                 ->action(function (array $data): void {
                     $finYear = $data['fin_year'];
                     $month = (int) $data['month'];
-                    $amount = (float) $data['contribution_amount'];
                     $date = $data['contribution_date'];
                     $employeeIds = $data['employee_ids'] ?? [];
 
@@ -203,63 +196,38 @@ class ManageEmployeeContributions extends ManageRecords
                         return;
                     }
 
-                    $successCount = 0;
-                    $skippedCount = 0;
-                    $reasons = [];
+                    $employees = Employee::with('contributionMatrix')->whereIn('id', $employeeIds)->get();
+                    $result = ContributionRecorderService::recordBulk($employees, $finYear, $month, $date);
 
-                    DB::transaction(function () use ($employeeIds, $finYear, $month, $amount, $date, &$successCount, &$skippedCount, &$reasons) {
-                        $employees = Employee::whereIn('id', $employeeIds)->get();
-
-                        foreach ($employees as $employee) {
-                            // Rule 1: Active check
-                            if (! $employee->isActive()) {
-                                $skippedCount++;
-                                $reasons[] = "{$employee->full_Name} is marked inactive.";
-
-                                continue;
-                            }
-
-                            // Rule 2: Chronological check in the same fin_year
-                            $latestMonth = $employee->contributions()
-                                ->where('fin_year', $finYear)
-                                ->max('month');
-
-                            if ($latestMonth !== null && $month <= $latestMonth) {
-                                $skippedCount++;
-                                $reasons[] = "{$employee->full_Name} already has contribution up to Month {$latestMonth} in {$finYear}.";
-
-                                continue;
-                            }
-
-                            EmployeeContribution::create([
-                                'employee_id' => $employee->id,
-                                'fin_year' => $finYear,
-                                'month' => $month,
-                                'contribution_amount' => $amount,
-                                'contribution_date' => $date,
-                            ]);
-
-                            $successCount++;
-                        }
-                    });
-
-                    if ($successCount > 0) {
+                    if ($result['created'] > 0) {
+                        $totalFormatted = number_format($result['total_amount'], 2);
                         Notification::make()
                             ->title('Bulk Contributions Recorded')
-                            ->body("Successfully created {$successCount} contribution records for Month {$month} ({$finYear}).".($skippedCount > 0 ? " ({$skippedCount} skipped due to rules)" : ''))
+                            ->body("Successfully created {$result['created']} contribution record(s) totaling ₹{$totalFormatted} for Month {$month} ({$finYear}).".($result['skipped'] > 0 ? " ({$result['skipped']} skipped due to rules)" : ''))
                             ->success()
                             ->send();
                     }
 
-                    if ($skippedCount > 0 && $successCount === 0) {
+                    if ($result['skipped'] > 0) {
                         Notification::make()
-                            ->title('No Contributions Created')
-                            ->body("All selected employee(s) were skipped:\n".implode("\n", array_slice($reasons, 0, 5)))
+                            ->title($result['created'] > 0 ? 'Some Employees Skipped' : 'No Contributions Created')
+                            ->body(implode("\n", array_slice($result['reasons'], 0, 5)))
                             ->warning()
                             ->send();
                     }
                 }),
-            CreateAction::make(),
+            CreateAction::make()
+                ->mutateDataUsing(function (array $data): array {
+                    $employee = Employee::with('contributionMatrix')->find($data['employee_id'] ?? null);
+                    $matrix = $employee?->resolveContributionMatrix();
+
+                    if ($matrix) {
+                        $data['contribution_matrix_id'] = $matrix->id;
+                        $data['contribution_amount'] = (float) $matrix->contribution_amount;
+                    }
+
+                    return $data;
+                }),
         ];
     }
 

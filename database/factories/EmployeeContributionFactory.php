@@ -2,6 +2,7 @@
 
 namespace Database\Factories;
 
+use App\Models\ContributionMatrix;
 use App\Models\Employee;
 use App\Models\EmployeeContribution;
 use Illuminate\Database\Eloquent\Factories\Factory;
@@ -20,6 +21,7 @@ class EmployeeContributionFactory extends Factory
     {
         return [
             'employee_id' => Employee::factory(),
+            'contribution_matrix_id' => ContributionMatrix::factory(),
             'month' => $this->faker->numberBetween(1, 12),
             'fin_year' => '2024-25',
             'contribution_amount' => 225.00,

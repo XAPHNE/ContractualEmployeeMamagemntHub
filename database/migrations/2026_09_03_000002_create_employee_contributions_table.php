@@ -14,6 +14,7 @@ return new class extends Migration
         Schema::create('employee_contributions', function (Blueprint $table) {
             $table->id();
             $table->foreignId('employee_id')->constrained('employees')->onUpdate('cascade')->onDelete('cascade');
+            $table->foreignId('contribution_matrix_id')->constrained('contribution_matrices')->onUpdate('cascade')->onDelete('restrict');
             $table->integer('month');
             $table->string('fin_year');
             $table->decimal('contribution_amount', 10, 2);

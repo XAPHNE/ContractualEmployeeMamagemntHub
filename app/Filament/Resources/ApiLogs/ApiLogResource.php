@@ -2,12 +2,14 @@
 
 namespace App\Filament\Resources\ApiLogs;
 
+use App\Filament\Exports\ApiLogExporter;
 use App\Filament\Resources\ApiLogs\Pages\ManageApiLogs;
 use App\Models\ApiLog;
 use BackedEnum;
 use Filament\Actions\BulkActionGroup;
 use Filament\Actions\DeleteAction;
 use Filament\Actions\DeleteBulkAction;
+use Filament\Actions\ExportBulkAction;
 use Filament\Actions\ViewAction;
 use Filament\Forms\Components\KeyValue;
 use Filament\Forms\Components\TextInput;
@@ -15,7 +17,6 @@ use Filament\Resources\Resource;
 use Filament\Schemas\Schema;
 use Filament\Support\Icons\Heroicon;
 use Filament\Tables\Columns\TextColumn;
-use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Table;
 use UnitEnum;
 
@@ -25,9 +26,9 @@ class ApiLogResource extends Resource
 
     protected static ?string $navigationLabel = 'API Access Logs';
 
-    protected static UnitEnum | string | null $navigationGroup = 'Audit Hub';
+    protected static UnitEnum|string|null $navigationGroup = 'Audit Hub';
 
-    protected static string | BackedEnum | null $navigationIcon = Heroicon::OutlinedServer;
+    protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedServer;
 
     protected static ?int $navigationSort = 3;
 
@@ -121,6 +122,8 @@ class ApiLogResource extends Resource
             ])
             ->toolbarActions([
                 BulkActionGroup::make([
+                    ExportBulkAction::make()
+                        ->exporter(ApiLogExporter::class),
                     DeleteBulkAction::make(),
                 ]),
             ]);

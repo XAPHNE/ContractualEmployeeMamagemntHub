@@ -2,6 +2,7 @@
 
 namespace App\Filament\Widgets;
 
+use App\Models\Ddo;
 use App\Models\Employee;
 use App\Models\EmployeeContribution;
 use BezhanSalleh\FilamentShield\Traits\HasWidgetShield;
@@ -15,15 +16,24 @@ class DdoStatsOverviewWidget extends BaseWidget
 
     protected static ?int $sort = 1;
 
-    protected function getStats(): array
+    /**
+     * Calculate pending employees and expected contribution total using each employee's mapped matrix rate.
+     *
+     * @return array{
+     *     total_employees: int,
+     *     month_name: string,
+     *     month_short: string,
+     *     deposited_total: float,
+     *     pending_count: int,
+     *     pending_amount: float,
+     *     unmapped_pending_count: int
+     * }
+     */
+    public static function getStatsSummary(?Ddo $ddo = null): array
     {
-        $ddo = auth()->user()?->ddo;
-
-        // 1. Total Active Employees (scoped to DDO if logged in)
         $employeeQuery = Employee::active()->when($ddo, fn ($q) => $q->where('ddo_id', $ddo->id));
         $totalEmployees = (clone $employeeQuery)->count();
 
-        // 2. Identify the last contributed month & financial year
         $latestContribution = EmployeeContribution::query()
             ->when($ddo, fn ($q) => $q->whereHas('employee', fn ($eq) => $eq->where('ddo_id', $ddo->id)))
             ->latest('contribution_date')
@@ -44,7 +54,6 @@ class DdoStatsOverviewWidget extends BaseWidget
             $monthShort = $lastMonth->format('M');
         }
 
-        // 3. Deposited Contribution for the Last Contributed Month
         $contributionsQuery = EmployeeContribution::query()
             ->when($ddo, fn ($q) => $q->whereHas('employee', fn ($eq) => $eq->where('ddo_id', $ddo->id)))
             ->where('month', $contributedMonth)
@@ -52,41 +61,71 @@ class DdoStatsOverviewWidget extends BaseWidget
 
         $lastContributedMonthTotal = (float) (clone $contributionsQuery)->sum('contribution_amount');
 
-        // 4. Pending Employees & Amount for the Last Contributed Month
         $contributedEmployeeIds = (clone $contributionsQuery)->pluck('employee_id');
         $contributedMonthEndDate = $monthDate->copy()->endOfMonth();
 
-        $pendingEmployeesCount = (clone $employeeQuery)
+        $pendingEmployees = (clone $employeeQuery)
+            ->with('contributionMatrix')
             ->whereNotIn('id', $contributedEmployeeIds)
             ->where(function ($q) use ($contributedMonthEndDate) {
                 $q->whereNull('date_of_joining')
                     ->orWhere('date_of_joining', '<=', $contributedMonthEndDate);
             })
-            ->count();
+            ->get();
 
-        $unitAmount = (float) ((clone $contributionsQuery)->value('contribution_amount') ?? 225.00);
-        $pendingContributionAmount = $pendingEmployeesCount * $unitAmount;
+        $pendingContributionAmount = 0.0;
+        $unmappedPendingCount = 0;
+
+        foreach ($pendingEmployees as $employee) {
+            $rate = $employee->getMappedContributionAmount();
+            if ($rate === null) {
+                $unmappedPendingCount++;
+
+                continue;
+            }
+            $pendingContributionAmount += $rate;
+        }
 
         return [
-            Stat::make('Active Employees', number_format($totalEmployees))
-                ->description('Registered contractual staff')
+            'total_employees' => $totalEmployees,
+            'month_name' => $monthName,
+            'month_short' => $monthShort,
+            'deposited_total' => $lastContributedMonthTotal,
+            'pending_count' => $pendingEmployees->count(),
+            'pending_amount' => $pendingContributionAmount,
+            'unmapped_pending_count' => $unmappedPendingCount,
+        ];
+    }
+
+    protected function getStats(): array
+    {
+        $summary = static::getStatsSummary(auth()->user()?->ddo);
+
+        $pendingAmountDescription = 'Awaiting deposit for '.$summary['month_name'];
+        if ($summary['unmapped_pending_count'] > 0) {
+            $pendingAmountDescription .= " ({$summary['unmapped_pending_count']} unmapped)";
+        }
+
+        return [
+            Stat::make('Active Employees', number_format($summary['total_employees']))
+                ->description('Registered active staff')
                 ->descriptionIcon('heroicon-m-user-group')
                 ->color('primary'),
 
-            Stat::make($monthName.' Contribution', '₹'.number_format($lastContributedMonthTotal, 2))
+            Stat::make($summary['month_name'].' Contribution', '₹'.number_format($summary['deposited_total'], 2))
                 ->description('Total deposited for last contributed month')
                 ->descriptionIcon('heroicon-m-banknotes')
                 ->color('success'),
 
-            Stat::make('Pending ('.$monthShort.')', '₹'.number_format($pendingContributionAmount, 2))
-                ->description('Awaiting deposit for '.$monthName)
+            Stat::make('Pending ('.$summary['month_short'].')', '₹'.number_format($summary['pending_amount'], 2))
+                ->description($pendingAmountDescription)
                 ->descriptionIcon('heroicon-m-clock')
-                ->color($pendingContributionAmount > 0 ? 'danger' : 'success'),
+                ->color($summary['pending_amount'] > 0 ? 'danger' : 'success'),
 
-            Stat::make('Pending ('.$monthShort.')', number_format($pendingEmployeesCount).' Employees')
-                ->description('Awaiting deposit for '.$monthName)
+            Stat::make('Pending ('.$summary['month_short'].')', number_format($summary['pending_count']).' Employees')
+                ->description('Awaiting deposit for '.$summary['month_name'])
                 ->descriptionIcon('heroicon-m-clock')
-                ->color($pendingEmployeesCount > 0 ? 'danger' : 'success'),
+                ->color($summary['pending_count'] > 0 ? 'danger' : 'success'),
         ];
     }
 }
